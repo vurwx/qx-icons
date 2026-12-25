@@ -769,8 +769,12 @@ function parseStoredAccounts() {
   try { data = JSON.parse(raw); } catch (e) { data = null; }
   if (!Array.isArray(data)) return [];
   const out = [];
+  const seen = {};
   data.forEach(function (it, i) {
     if (!it || typeof it !== "object" || !it.token) return;
+    const key = String(it.userId || it.openId || it.mobile || it.token);
+    if (seen[key]) return;
+    seen[key] = 1;
     const mobile = String(it.mobile || "");
     const userId = String(it.userId || "");
     const name = maskMobileOrName(mobile, userId ? "用户" + userId.slice(-4) : "账号" + (i + 1));
@@ -1148,11 +1152,22 @@ async function getCookie() {
         if (String(list[i].userId || "") === hit.userId) { idx = i; break; }
       }
     }
+    if (idx < 0 && hit.openId) {
+      for (let i = 0; i < list.length; i++) {
+        if (String(list[i].openId || "") === hit.openId) { idx = i; break; }
+      }
+    }
+    if (idx < 0 && hit.mobile) {
+      for (let i = 0; i < list.length; i++) {
+        if (String(list[i].mobile || "") === hit.mobile) { idx = i; break; }
+      }
+    }
     if (idx < 0) {
       for (let i = 0; i < list.length; i++) {
         if (String(list[i].token || "") === hit.token) { idx = i; break; }
       }
     }
+    if (idx < 0 && !hit.userId && !hit.openId && !hit.mobile && list.length) idx = 0;
     const oldToken = idx >= 0 ? String(list[idx].token || "") : "";
     const item = Object.assign({}, idx >= 0 ? list[idx] : {}, info);
     if (idx >= 0) list[idx] = item; else list.push(item);
