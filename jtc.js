@@ -787,7 +787,9 @@ function parseStoredAccounts() {
       capturedAt: it.capturedAt || 0,
     });
   });
-  return out;
+  const withMobile = out.filter(function (x) { return x.mobile; });
+  if (withMobile.length) return [withMobile[withMobile.length - 1]];
+  return out.length ? [out[out.length - 1]] : out;
 }
 
 async function processAccount(acc, index, total) {
