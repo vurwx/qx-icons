@@ -1172,7 +1172,8 @@ async function getCookie() {
     if (idx < 0 && !hit.userId && !hit.openId && !hit.mobile && list.length) idx = 0;
     const oldToken = idx >= 0 ? String(list[idx].token || "") : "";
     const item = Object.assign({}, idx >= 0 ? list[idx] : {}, info);
-    if (idx >= 0) list[idx] = item; else list.push(item);
+    if (item.mobile) list = [item];
+    else if (idx >= 0) list[idx] = item; else list.push(item);
     storeWrite(JSON.stringify(list), STORE_TOKEN);
     log("[捷停车抓包] 已保存登录态: userId=" + info.userId + " openId=" + info.openId.slice(0, 10) +
       " mobile=" + info.mobile + "（共 " + list.length + " 个账号）");
