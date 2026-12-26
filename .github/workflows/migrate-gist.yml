@@ -43,8 +43,9 @@ jobs:
                       print("old-repo link update:", p, t.count(OLD))
                       p.write_text(t.replace(OLD, BASE), encoding="utf-8")
           data = json.loads(new_gallery)
-          print("gallery name:", data.get("name"), "tasks:", len(data["tasks"]))
-          assert len(data["tasks"]) == 23
+          tasks = data.get("task") or data.get("tasks")
+          print("gallery name:", data.get("name"), "tasks:", len(tasks))
+          assert len(tasks) == 23
           assert OLD not in new_gallery and "qx-icons" not in new_gallery
           urlpat = re.compile(r"https://[^,\s\"]+")
           orig_urls = urlpat.findall(orig_gallery)
@@ -52,7 +53,7 @@ jobs:
           expected = [pat.sub(BASE + r"\1", u).replace(OLD, BASE) for u in orig_urls]
           assert expected == new_urls, "url transform mismatch"
           print("gallery urls:", len(new_urls), "unique:", len(set(new_urls)))
-          for t in data["tasks"]:
+          for t in tasks:
               print("-", t["name"], "| addons:", t.get("addons"), "| config:", t.get("config"))
           PY
           git config user.name "github-actions[bot]"
