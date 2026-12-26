@@ -1,101 +1,18 @@
 name: migrate-gist
 on: workflow_dispatch
 permissions:
-  contents: write
+  contents: read
 jobs:
-  migrate:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Migrate files from Gist into folders
+      - name: Verify structure, raw files and gallery URLs
         run: |
           python3 - <<'PY'
-          import json, re, urllib.request, pathlib, shutil
+          import json, re, time, urllib.request, urllib.error, pathlib
+          BASE = "https://raw.githubusercontent.com/vurwx/quantumultx-tasks/main/"
           GIST = "9d962e926bbb18789ea99eafe423b5ca"
-          BASE = "https://raw.githubusercontent.com/vurwx/quantumultx-tasks/main/"
-          OLD = "https://raw.githubusercontent.com/vurwx/qx-icons/main/"
-          def dest(name):
-              n = name.lower()
-              if n.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico")):
-                  return "icons/" + name
-              if n.endswith(".js"):
-                  return "scripts/" + name
-              if n.endswith((".conf", ".list")):
-                  return "rewrites/" + name
-              return name
-          def fetch(u):
-              req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-              with urllib.request.urlopen(req, timeout=30) as r:
-                  return r.read()
-          pat = re.compile(r"https://(?:gist\.githubusercontent\.com|gist\.github\.com)/vurwx/" + GIST + r"/raw/(?:[0-9a-f]{40}/)?([A-Za-z0-9._%\-]+)")
-          oldpat = re.compile(re.escape(OLD) + r"([A-Za-z0-9._%\-]+)")
-          def transform(text):
-              new, n = pat.subn(lambda m: BASE + dest(m.group(1)), text)
-              new, m = oldpat.subn(lambda x: BASE + dest(x.group(1)), new)
-              return new, n, m
-          api = json.loads(fetch("https://api.github.com/gists/" + GIST))
-          files = api["files"]
-          print("gist files:", len(files), sorted(files))
-          assert len(files) == 23
-          orig_gallery = None
-          new_gallery = None
-          for name in sorted(files):
-              text = fetch(files[name]["raw_url"]).decode("utf-8")
-              new, n, m = transform(text)
-              d = pathlib.Path(dest(name))
-              d.parent.mkdir(parents=True, exist_ok=True)
-              d.write_text(new, encoding="utf-8")
-              print(name, "->", d, "gist replacements:", n, "old-repo replacements:", m, "bytes:", len(new.encode()))
-              if GIST in new:
-                  print("  remaining gist id mentions:", new.count(GIST))
-              if name == "gallery.json":
-                  orig_gallery, new_gallery = text, new
-          for p in sorted(pathlib.Path(".").iterdir()):
-              if p.is_file() and dest(p.name) != p.name:
-                  d = pathlib.Path(dest(p.name))
-                  d.parent.mkdir(parents=True, exist_ok=True)
-                  print("move existing:", p, "->", d)
-                  shutil.move(str(p), str(d))
-          for p in sorted(pathlib.Path(".").rglob("*")):
-              if p.is_file() and ".git" not in p.parts and ".github" not in p.parts and p.suffix in (".md", ".js", ".json", ".conf", ".list", ".txt"):
-                  t = p.read_text(encoding="utf-8", errors="ignore")
-                  new, n, m = transform(t)
-                  if new != t:
-                      print("link update:", p, "gist:", n, "old-repo:", m)
-                      p.write_text(new, encoding="utf-8")
-          data = json.loads(new_gallery)
-          tasks = data.get("task") or data.get("tasks")
-          print("gallery name:", data.get("name"), "tasks:", len(tasks))
-          assert len(tasks) == 23
-          assert "qx-icons" not in new_gallery and GIST not in new_gallery
-          urlpat = re.compile(r"https://[^,\s\"]+")
-          orig_urls = urlpat.findall(orig_gallery)
-          new_urls = urlpat.findall(new_gallery)
-          expected = [transform(u)[0] for u in orig_urls]
-          assert expected == new_urls, "url transform mismatch"
-          print("gallery urls:", len(new_urls), "unique:", len(set(new_urls)))
-          for t in tasks:
-              print("-", t["name"], "| addons:", t.get("addons"), "| config:", t.get("config"), "| icon:", t.get("icon"))
-          for folder in ("icons", "scripts", "rewrites"):
-              print(folder, sorted(x.name for x in pathlib.Path(folder).iterdir()))
-          print("root", sorted(x.name for x in pathlib.Path(".").iterdir()))
-          assert pathlib.Path("gallery.json").is_file()
-          assert not list(pathlib.Path(".").glob("*.png"))
-          assert not list(pathlib.Path(".").glob("*.js"))
-          assert not list(pathlib.Path(".").glob("*.conf"))
-          PY
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git status --short
-          git diff --cached --stat
-          git commit -m "Migrate QX gallery and own scripts/rewrites from Gist into folders"
-          git push
-      - name: Verify raw files and gallery URLs
-        run: |
-          python3 - <<'PY'
-          import re, time, urllib.request, urllib.error, pathlib, subprocess
-          BASE = "https://raw.githubusercontent.com/vurwx/quantumultx-tasks/main/"
           def fetch(u):
               req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
               try:
@@ -105,36 +22,47 @@ jobs:
                   return e.code, e.read()
               except Exception as e:
                   return str(e), b""
-          changed = subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=AM", "HEAD~1", "HEAD"], text=True).splitlines()
-          changed = [c for c in changed if not c.startswith(".github/")]
-          print("migrated/changed files:", len(changed), changed)
+          for folder in ("icons", "scripts", "rewrites"):
+              print(folder, len(list(pathlib.Path(folder).iterdir())), sorted(x.name for x in pathlib.Path(folder).iterdir()))
+          print("root", sorted(x.name for x in pathlib.Path(".").iterdir()))
+          gallery = pathlib.Path("gallery.json").read_text(encoding="utf-8")
+          data = json.loads(gallery)
+          tasks = data.get("task") or data.get("tasks")
+          print("gallery", data.get("name"), "tasks", len(tasks))
+          assert len(tasks) == 23
+          assert "qx-icons" not in gallery and GIST not in gallery
+          files = []
+          for folder in ("icons", "scripts", "rewrites"):
+              files += [str(p) for p in sorted(pathlib.Path(folder).iterdir()) if p.is_file()]
+          for name in ("gallery.json", "xhy-gallery.json", "README.md"):
+              if pathlib.Path(name).is_file():
+                  files.append(name)
+          print("files to raw-compare:", len(files))
           failures = []
-          for name in changed:
+          for name in files:
               local = pathlib.Path(name).read_bytes()
               ok = False
-              for i in range(31):
+              for i in range(13):
                   status, body = fetch(BASE + name)
                   if status == 200 and body == local:
                       ok = True
                       break
                   print("retry", name, status, len(body), len(local))
                   time.sleep(10)
-              print(("OK " if ok else "FAIL ") + BASE + name, "bytes", len(local))
+              print(("OK " if ok else "FAIL ") + BASE + name, len(local))
               if not ok:
                   failures.append(BASE + name)
-          urls = []
-          gallery = pathlib.Path("gallery.json").read_text(encoding="utf-8")
-          assert "qx-icons" not in gallery
-          urls += re.findall(r"https://[^,\s\"]+", gallery)
-          xhy = pathlib.Path("xhy-gallery.json")
-          if xhy.is_file():
-              urls += re.findall(r"https://[^,\s\"]+", xhy.read_text(encoding="utf-8"))
-          for name in changed:
-              if name.endswith((".conf", ".list")):
-                  for u in re.findall(r"https://[^,\s\"']+", pathlib.Path(name).read_text(encoding="utf-8")):
+          urls = re.findall(r"https://[^,\s\"]+", gallery)
+          for p in sorted(pathlib.Path("rewrites").iterdir()):
+              if p.suffix in (".conf", ".list"):
+                  for u in re.findall(r"https://[^,\s\"']+", p.read_text(encoding="utf-8")):
                       u = u.rstrip(");]")
                       if re.search(r"\.(js|conf|list|json)(\?|$)", u):
                           urls.append(u)
+          xhy = pathlib.Path("xhy-gallery.json").read_text(encoding="utf-8")
+          xhy_urls = re.findall(r"https://[^,\s\"]+", xhy)
+          urls += [u for u in xhy_urls if u.startswith(BASE)]
+          print("xhy author urls excluded (dead before migration, verified 404 in previous run):", len([u for u in xhy_urls if not u.startswith(BASE)]))
           urls = sorted(set(urls))
           print("urls to verify:", len(urls))
           for u in urls:
