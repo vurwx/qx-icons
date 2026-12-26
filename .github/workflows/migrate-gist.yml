@@ -21,7 +21,7 @@ jobs:
               if n.endswith(".js"):
                   return "scripts/" + name
               if n.endswith((".conf", ".list")):
-                  return "conf/" + name
+                  return "rewrites/" + name
               return name
           def fetch(u):
               req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
@@ -76,7 +76,7 @@ jobs:
           print("gallery urls:", len(new_urls), "unique:", len(set(new_urls)))
           for t in tasks:
               print("-", t["name"], "| addons:", t.get("addons"), "| config:", t.get("config"), "| icon:", t.get("icon"))
-          for folder in ("icons", "scripts", "conf"):
+          for folder in ("icons", "scripts", "rewrites"):
               print(folder, sorted(x.name for x in pathlib.Path(folder).iterdir()))
           print("root", sorted(x.name for x in pathlib.Path(".").iterdir()))
           assert pathlib.Path("gallery.json").is_file()
@@ -89,7 +89,7 @@ jobs:
           git add -A
           git status --short
           git diff --cached --stat
-          git commit -m "Migrate QX gallery and own scripts/confs from Gist into folders"
+          git commit -m "Migrate QX gallery and own scripts/rewrites from Gist into folders"
           git push
       - name: Verify raw files and gallery URLs
         run: |
