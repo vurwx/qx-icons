@@ -5,30 +5,32 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - name: Verify structure, raw files and gallery URLs
         run: |
-          python3 - <<'PY'
-          import json, re, time, urllib.request, urllib.error, pathlib
+          python3 -u - <<'PY'
+          import json, re, urllib.request, urllib.error, pathlib
+          from concurrent.futures import ThreadPoolExecutor
           BASE = "https://raw.githubusercontent.com/vurwx/quantumultx-tasks/main/"
           GIST = "9d962e926bbb18789ea99eafe423b5ca"
           def fetch(u):
               req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
               try:
-                  with urllib.request.urlopen(req, timeout=30) as r:
-                      return r.status, r.read()
+                  with urllib.request.urlopen(req, timeout=15) as r:
+                      return u, r.status, r.read()
               except urllib.error.HTTPError as e:
-                  return e.code, e.read()
+                  return u, e.code, e.read()
               except Exception as e:
-                  return str(e), b""
+                  return u, str(e), b""
           for folder in ("icons", "scripts", "rewrites"):
-              print(folder, len(list(pathlib.Path(folder).iterdir())), sorted(x.name for x in pathlib.Path(folder).iterdir()))
-          print("root", sorted(x.name for x in pathlib.Path(".").iterdir()))
+              print(folder, len(list(pathlib.Path(folder).iterdir())), sorted(x.name for x in pathlib.Path(folder).iterdir()), flush=True)
+          print("root", sorted(x.name for x in pathlib.Path(".").iterdir()), flush=True)
           gallery = pathlib.Path("gallery.json").read_text(encoding="utf-8")
           data = json.loads(gallery)
           tasks = data.get("task") or data.get("tasks")
-          print("gallery", data.get("name"), "tasks", len(tasks))
+          print("gallery", data.get("name"), "tasks", len(tasks), flush=True)
           assert len(tasks) == 23
           assert "qx-icons" not in gallery and GIST not in gallery
           files = []
@@ -37,21 +39,16 @@ jobs:
           for name in ("gallery.json", "xhy-gallery.json", "README.md"):
               if pathlib.Path(name).is_file():
                   files.append(name)
-          print("files to raw-compare:", len(files))
+          print("files to raw-compare:", len(files), flush=True)
           failures = []
-          for name in files:
-              local = pathlib.Path(name).read_bytes()
-              ok = False
-              for i in range(13):
-                  status, body = fetch(BASE + name)
-                  if status == 200 and body == local:
-                      ok = True
-                      break
-                  print("retry", name, status, len(body), len(local))
-                  time.sleep(10)
-              print(("OK " if ok else "FAIL ") + BASE + name, len(local))
-              if not ok:
-                  failures.append(BASE + name)
+          with ThreadPoolExecutor(max_workers=16) as ex:
+              for u, status, body in ex.map(fetch, [BASE + f for f in files]):
+                  name = u[len(BASE):]
+                  local = pathlib.Path(name).read_bytes()
+                  ok = status == 200 and body == local
+                  print(("OK " if ok else "FAIL ") + u, status, len(body), len(local), flush=True)
+                  if not ok:
+                      failures.append(u)
           urls = re.findall(r"https://[^,\s\"]+", gallery)
           for p in sorted(pathlib.Path("rewrites").iterdir()):
               if p.suffix in (".conf", ".list"):
@@ -62,18 +59,21 @@ jobs:
           xhy = pathlib.Path("xhy-gallery.json").read_text(encoding="utf-8")
           xhy_urls = re.findall(r"https://[^,\s\"]+", xhy)
           urls += [u for u in xhy_urls if u.startswith(BASE)]
-          print("xhy author urls excluded (dead before migration, verified 404 in previous run):", len([u for u in xhy_urls if not u.startswith(BASE)]))
+          print("xhy author urls excluded (dead before migration, 404 in run 2):", len([u for u in xhy_urls if not u.startswith(BASE)]), flush=True)
           urls = sorted(set(urls))
-          print("urls to verify:", len(urls))
-          for u in urls:
-              status, body = fetch(u)
-              if status != 200:
-                  time.sleep(5)
-                  status, body = fetch(u)
-              print(status, u, len(body))
+          print("urls to verify:", len(urls), flush=True)
+          bad = []
+          with ThreadPoolExecutor(max_workers=16) as ex:
+              for u, status, body in ex.map(fetch, urls):
+                  print(status, u, len(body), flush=True)
+                  if status != 200:
+                      bad.append(u)
+          for u in bad:
+              u2, status, body = fetch(u)
+              print("retry", status, u, len(body), flush=True)
               if status != 200:
                   failures.append(u)
-          print("FAILURES:", failures)
+          print("FAILURES:", failures, flush=True)
           assert not failures
-          print("ALL VERIFIED")
+          print("ALL VERIFIED", flush=True)
           PY
