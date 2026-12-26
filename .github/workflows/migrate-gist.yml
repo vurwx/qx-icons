@@ -1,0 +1,119 @@
+name: migrate-gist
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Migrate files from Gist
+        run: |
+          python3 - <<'PY'
+          import json, re, urllib.request, pathlib
+          GIST = "9d962e926bbb18789ea99eafe423b5ca"
+          BASE = "https://raw.githubusercontent.com/vurwx/quantumultx-tasks/main/"
+          OLD = "https://raw.githubusercontent.com/vurwx/qx-icons/main/"
+          def fetch(u):
+              req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return r.read()
+          api = json.loads(fetch("https://api.github.com/gists/" + GIST))
+          files = api["files"]
+          print("gist files:", len(files), sorted(files))
+          assert len(files) == 23
+          pat = re.compile(r"https://(?:gist\.githubusercontent\.com|gist\.github\.com)/vurwx/" + GIST + r"/raw/(?:[0-9a-f]{40}/)?([A-Za-z0-9._%\-]+)")
+          orig_gallery = None
+          new_gallery = None
+          for name in sorted(files):
+              text = fetch(files[name]["raw_url"]).decode("utf-8")
+              new, n = pat.subn(BASE + r"\1", text)
+              m = new.count(OLD)
+              new = new.replace(OLD, BASE)
+              print(name, "gist replacements:", n, "old-repo replacements:", m, "bytes:", len(new.encode()))
+              if GIST in new:
+                  print("  remaining gist id mentions:", new.count(GIST))
+              pathlib.Path(name).write_text(new, encoding="utf-8")
+              if name == "gallery.json":
+                  orig_gallery, new_gallery = text, new
+          for p in sorted(pathlib.Path(".").rglob("*")):
+              if p.is_file() and ".git" not in p.parts and ".github" not in p.parts and p.suffix in (".md", ".js", ".json", ".conf", ".list", ".txt"):
+                  t = p.read_text(encoding="utf-8", errors="ignore")
+                  if OLD in t:
+                      print("old-repo link update:", p, t.count(OLD))
+                      p.write_text(t.replace(OLD, BASE), encoding="utf-8")
+          data = json.loads(new_gallery)
+          print("gallery name:", data.get("name"), "tasks:", len(data["tasks"]))
+          assert len(data["tasks"]) == 23
+          assert OLD not in new_gallery and "qx-icons" not in new_gallery
+          urlpat = re.compile(r"https://[^,\s\"]+")
+          orig_urls = urlpat.findall(orig_gallery)
+          new_urls = urlpat.findall(new_gallery)
+          expected = [pat.sub(BASE + r"\1", u).replace(OLD, BASE) for u in orig_urls]
+          assert expected == new_urls, "url transform mismatch"
+          print("gallery urls:", len(new_urls), "unique:", len(set(new_urls)))
+          for t in data["tasks"]:
+              print("-", t["name"], "| addons:", t.get("addons"), "| config:", t.get("config"))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "Migrate QX gallery and own scripts/confs from Gist"
+          git push
+      - name: Verify raw files and gallery URLs
+        run: |
+          python3 - <<'PY'
+          import re, time, urllib.request, urllib.error, pathlib, subprocess
+          BASE = "https://raw.githubusercontent.com/vurwx/quantumultx-tasks/main/"
+          def fetch(u):
+              req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read()
+              except Exception as e:
+                  return str(e), b""
+          changed = subprocess.check_output(["git", "diff", "--name-only", "HEAD~1", "HEAD"], text=True).splitlines()
+          changed = [c for c in changed if not c.startswith(".github/")]
+          print("migrated/changed files:", len(changed), changed)
+          failures = []
+          for name in changed:
+              local = pathlib.Path(name).read_bytes()
+              ok = False
+              for i in range(31):
+                  status, body = fetch(BASE + name)
+                  if status == 200 and body == local:
+                      ok = True
+                      break
+                  print("retry", name, status, len(body), len(local))
+                  time.sleep(10)
+              print(("OK " if ok else "FAIL ") + BASE + name, "bytes", len(local))
+              if not ok:
+                  failures.append(BASE + name)
+          urls = []
+          gallery = pathlib.Path("gallery.json").read_text(encoding="utf-8")
+          assert "qx-icons" not in gallery
+          urls += re.findall(r"https://[^,\s\"]+", gallery)
+          for name in changed:
+              if name.endswith((".conf", ".list")):
+                  for u in re.findall(r"https://[^,\s\"']+", pathlib.Path(name).read_text(encoding="utf-8")):
+                      u = u.rstrip(");]")
+                      if re.search(r"\.(js|conf|list|json)(\?|$)", u):
+                          urls.append(u)
+          urls = sorted(set(urls))
+          print("urls to verify:", len(urls))
+          for u in urls:
+              status, body = fetch(u)
+              if status != 200:
+                  time.sleep(5)
+                  status, body = fetch(u)
+              print(status, u, len(body))
+              if status != 200:
+                  failures.append(u)
+          print("FAILURES:", failures)
+          assert not failures
+          print("ALL VERIFIED")
+          PY
