@@ -1,0 +1,4 @@
+# QQ音乐广告白名单，放行金币任务广告域名
+host, tmead.y.qq.com, direct
+host, tmeadcomm.y.qq.com, direct
+host-suffix, y.qq.com, direct
